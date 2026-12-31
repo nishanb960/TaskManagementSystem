@@ -6,6 +6,7 @@ const emptyForm: TaskInput = { title: '', description: '', priority: 'Medium', s
 const priorities: Priority[] = ['Low', 'Medium', 'High']
 const statuses: Status[] = ['Pending', 'In Progress', 'Completed']
 const css = (text: string) => text.toLowerCase().replace(' ', '-')
+const date = (text: string) => new Date(text).toLocaleDateString(undefined, { dateStyle: 'medium' })
 
 function App() {
   const [tasks, setTasks] = useState<Task[]>([])
@@ -13,65 +14,83 @@ function App() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [selected, setSelected] = useState<Task | null>(null)
   const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState('All')
+  const [statusFilter, setStatusFilter] = useState('All')
+  const [priorityFilter, setPriorityFilter] = useState('All')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
 
   const showError = (e: Error) => setError(e.message)
-  const load = () => getTasks().then(setTasks).catch(showError)
 
   useEffect(() => {
     getTasks().then(setTasks).catch((e: Error) => setError(e.message))
   }, [])
+
+  // Hides the success message after 3 seconds
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 3000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  // Reloads the list and shows a success message
+  async function finish(message: string) {
+    setTasks(await getTasks())
+    setError('')
+    setNotice(message)
+  }
 
   function resetForm() {
     setForm(emptyForm)
     setEditingId(null)
   }
 
+  function goToForm() {
+    document.getElementById('form')?.scrollIntoView()
+    document.getElementById('title')?.focus({ preventScroll: true })
+  }
+
   async function save() {
     setSaving(true)
-    setError('')
     try {
       if (editingId === null) await createTask(form)
       else await updateTask(editingId, form)
       resetForm()
       setSelected(null)
-      await load()
+      await finish(editingId === null ? 'Task created' : 'Task updated')
     } catch (e) {
       showError(e as Error)
     }
     setSaving(false)
   }
 
-  async function remove(id: number) {
-    if (!window.confirm('Delete this task?')) return
+  async function remove(task: Task) {
+    if (!window.confirm(`Delete "${task.title}"?`)) return
     try {
-      await deleteTask(id)
-      if (editingId === id) resetForm()
-      if (selected?.id === id) setSelected(null)
-      await load()
+      await deleteTask(task.id)
+      if (editingId === task.id) resetForm()
+      if (selected?.id === task.id) setSelected(null)
+      await finish('Task deleted')
     } catch (e) {
       showError(e as Error)
     }
   }
 
   function edit(task: Task) {
+    const { title, description, priority, status } = task
     setEditingId(task.id)
-    setForm({
-      title: task.title,
-      description: task.description,
-      priority: task.priority,
-      status: task.status,
-    })
-    document.getElementById('form')?.scrollIntoView({ behavior: 'smooth' })
+    setForm({ title, description, priority, status })
+    goToForm()
   }
 
-  // Search and status filter
+  const done = tasks.filter((t) => t.status === 'Completed').length
+  const percent = tasks.length ? Math.round((done / tasks.length) * 100) : 0
+
   const visible = tasks.filter(
     (t) =>
       t.title.toLowerCase().includes(search.toLowerCase()) &&
-      (filter === 'All' || t.status === filter),
+      (statusFilter === 'All' || t.status === statusFilter) &&
+      (priorityFilter === 'All' || t.priority === priorityFilter),
   )
 
   return (
@@ -86,8 +105,16 @@ function App() {
       </aside>
 
       <main>
-        <h1 id="dashboard">Dashboard</h1>
-        {error && <p className="error">{error}</p>}
+        <header id="dashboard">
+          <div>
+            <h1>Dashboard</h1>
+            <p className="muted">Plan, track and complete your work.</p>
+          </div>
+          <button onClick={goToForm}>+ New task</button>
+        </header>
+
+        {error && <p className="error" role="alert">{error}</p>}
+        {notice && <p className="toast" role="status">{notice}</p>}
 
         <section className="cards">
           <div className="card">Total<strong>{tasks.length}</strong></div>
@@ -98,52 +125,77 @@ function App() {
           ))}
         </section>
 
+        <div className="card">
+          <span>{percent}% completed</span>
+          <progress max="100" value={percent} />
+        </div>
+
         <form id="form" className="card" onSubmit={(e) => { e.preventDefault(); save() }}>
           <h3>{editingId === null ? 'Add task' : 'Edit task'}</h3>
-          <input placeholder="Title" required value={form.title}
-            onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <textarea placeholder="Description" value={form.description ?? ''}
-            onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          <select aria-label="Priority" value={form.priority}
-            onChange={(e) => setForm({ ...form, priority: e.target.value as Priority })}>
-            {priorities.map((p) => <option key={p}>{p}</option>)}
-          </select>
-          <select aria-label="Status" value={form.status}
-            onChange={(e) => setForm({ ...form, status: e.target.value as Status })}>
-            {statuses.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <button disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+          <label>Title
+            <input id="title" required value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </label>
+          <label>Description
+            <textarea rows={3} value={form.description ?? ''}
+              onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </label>
+          <div className="row">
+            <label>Priority
+              <select value={form.priority}
+                onChange={(e) => setForm({ ...form, priority: e.target.value as Priority })}>
+                {priorities.map((p) => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+            <label>Status
+              <select value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value as Status })}>
+                {statuses.map((s) => <option key={s}>{s}</option>)}
+              </select>
+            </label>
+          </div>
+          <button disabled={saving}>{saving ? 'Saving...' : 'Save task'}</button>
           {editingId !== null && <button type="button" onClick={resetForm}>Cancel</button>}
         </form>
 
         <section id="tasks">
-          <h3>Tasks</h3>
+          <h3>Tasks ({visible.length})</h3>
           <input placeholder="Search by title" value={search}
             onChange={(e) => setSearch(e.target.value)} />
-          <select aria-label="Filter by status" value={filter}
-            onChange={(e) => setFilter(e.target.value)}>
-            <option>All</option>
+          <select aria-label="Filter by status" value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="All">All statuses</option>
             {statuses.map((s) => <option key={s}>{s}</option>)}
+          </select>
+          <select aria-label="Filter by priority" value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}>
+            <option value="All">All priorities</option>
+            {priorities.map((p) => <option key={p}>{p}</option>)}
           </select>
 
           {selected && (
             <div className="card">
               <h3>{selected.title}</h3>
               <p>{selected.description || 'No description'}</p>
-              <p>Created: {new Date(selected.createdAt).toLocaleString()}</p>
+              <p className="muted">Created {date(selected.createdAt)}</p>
               <button onClick={() => setSelected(null)}>Close</button>
             </div>
           )}
 
-          {visible.length === 0 && <p>No tasks found.</p>}
+          {visible.length === 0 && <p className="card muted">No tasks found.</p>}
           {visible.map((task) => (
             <div className="card task" key={task.id}>
-              <span className="title">{task.title}</span>
+              <div className="title">
+                {task.title}
+                <small className="muted">
+                  {task.description || 'No description'} · {date(task.createdAt)}
+                </small>
+              </div>
               <span className={`badge ${css(task.priority)}`}>{task.priority}</span>
               <span className={`badge ${css(task.status)}`}>{task.status}</span>
               <button onClick={() => getTask(task.id).then(setSelected).catch(showError)}>View</button>
               <button onClick={() => edit(task)}>Edit</button>
-              <button onClick={() => remove(task.id)}>Delete</button>
+              <button onClick={() => remove(task)}>Delete</button>
             </div>
           ))}
         </section>
